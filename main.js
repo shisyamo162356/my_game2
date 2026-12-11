@@ -2,6 +2,14 @@
 
 let gameState = "title";
 let score = 0;
+const STOMP_SHAKE_TIME = 0.16;
+let stompShake = 0;
+function triggerStompShake() {
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) stompShake = STOMP_SHAKE_TIME;
+}
+function usePrimaryAction() {
+  return inBombPhase() ? useShieldBomb() : firePlayerShot();
+}
 
 // 回転する盾
 const shield = {
@@ -14,70 +22,88 @@ const shield = {
   speed: 3
 };
 
+let activeShields = [shield];
+let stolenShields = [];
+let shieldEnabled = true;
+
 // 盾の位置を更新
 function updateShield(dt) {
   shield.angle += shield.speed * dt;
+  stolenShields=[];
 
-  const pcx = player.x + player.w / 2;
-  const pcy = player.y + player.h / 2;
+  if (isBombActive()) {
+    updateBombShields(dt);
+    activeShields = power.bombShields;
+    return;
+  }
 
-  shield.x =
-    pcx +
-    Math.cos(shield.angle) * shield.radius -
-    shield.w / 2;
-
-  shield.y =
-    pcy +
-    Math.sin(shield.angle) * shield.radius -
-    shield.h / 2;
+  const boss=findFinalBoss();
+  const thief=boss && boss.stolenTime>0 ? boss : null;
+  if(!thief && !shieldEnabled){activeShields=[];return;}
+  const pcx = thief ? thief.x+thief.w/2 : player.x+player.w/2;
+  const pcy = thief ? thief.y+thief.h/2 : player.y+player.h/2;
+  const count = power.shieldTimer > 0 ? POWER_SHIELD_COUNT : 1;
+  activeShields = Array.from({length:count},(_,i)=>{
+    const orb = i === 0 ? shield : { ...shield };
+    const angle = shield.angle + i * (2 * Math.PI / count);
+    if (i !== 0) orb.angle = angle;
+    orb.x = pcx + Math.cos(angle) * orb.radius - orb.w / 2;
+    orb.y = pcy + Math.sin(angle) * orb.radius - orb.h / 2;
+    return orb;
+  });
+  if(thief){stolenShields=activeShields;activeShields=[];}
 }
 
-// 盾と敵の当たり判定
+// 盾ボムは耐久用。発動中に次の形態へ移っても敵への攻撃にはならない。
 function collideWithShield() {
+  if(stolenShields.some(orb=>aabb(player,orb)))damagePlayer(1);
   for (const enemy of enemies) {
-    if (enemy.alive && aabb(shield, enemy)) {
+    if (enemy.alive && !isBombActive() && activeShields.some(orb => aabb(orb, enemy))) {
       damageEnemy(enemy, SHIELD_DAMAGE, "shield");
     }
   }
-
-  enemies = enemies.filter((enemy) => enemy.alive);
+  enemies = enemies.filter(enemy => enemy.alive);
 }
 
 // 盾を描く
 function drawShield() {
   ctx.save();
 
-  ctx.fillStyle = "#6dd3ff";
-
-  ctx.fillRect(
-    shield.x,
-    shield.y,
-    shield.w,
-    shield.h
-  );
-
+  const bomb = isBombActive();
+  ctx.fillStyle = bomb ? "#87f3ff" : "#6dd3ff";
   ctx.strokeStyle = "#e8eeff";
   ctx.lineWidth = 2;
+  for (const orb of activeShields) {
+    if (bomb) {
+      ctx.strokeStyle = "#b3f6ff";
+      ctx.beginPath();
+      ctx.moveTo(orb.x + orb.w / 2 - orb.vx * 0.035, orb.y + orb.h / 2 - orb.vy * 0.035);
+      ctx.lineTo(orb.x + orb.w / 2, orb.y + orb.h / 2);
+      ctx.stroke();
+    }
+    ctx.fillRect(orb.x, orb.y, orb.w, orb.h);
+    ctx.strokeRect(orb.x, orb.y, orb.w, orb.h);
+  }
 
-  ctx.strokeRect(
-    shield.x,
-    shield.y,
-    shield.w,
-    shield.h
-  );
-
+  ctx.fillStyle="#e370fa";ctx.strokeStyle="#ffd9ff";
+  for(const orb of stolenShields){
+    ctx.fillRect(orb.x,orb.y,orb.w,orb.h);ctx.strokeRect(orb.x,orb.y,orb.w,orb.h);
+  }
   ctx.restore();
 }
 
 // ゲームを初期化
 function resetGame() {
   score = 0;
+  stompShake = 0;
+  healsLeft=LEVELS[difficulty];
+  shieldEnabled=true;
 
   resetPlayer();
-  resetChasers();
   resetEnemies();
   resetBullets();
   resetEffects();
+  resetPowerups();
 
   shield.angle = 0;
   updateShield(0);
@@ -91,16 +117,23 @@ function startGame() {
 
 // キーボード操作
 document.addEventListener("keydown", (e) => {
-  if (e.repeat) {
+  if (e.repeat || e.target?.closest?.("button")) {
     return;
   }
 
   if (
     e.code === "Enter" &&
-    (gameState === "title" || gameState === "gameover")
+    (gameState === "title" || gameState === "gameover" || gameState === "win")
   ) {
     startGame();
   }
+
+  if(e.code==="KeyE" && gameState==="play"){
+    shieldEnabled=!shieldEnabled;
+    updateShield(0);
+    playSfx(shieldEnabled?"shieldOn":"shieldOff");
+  }
+  if (e.code === "KeyB" || e.code === "KeyX") usePrimaryAction();
 
   if (e.code === "KeyP") {
     if (gameState === "play") {
@@ -113,19 +146,13 @@ document.addEventListener("keydown", (e) => {
 
 // クリックでも開始
 canvas.addEventListener("pointerdown", (e) => {
-  if (
-    gameState === "title" ||
-    gameState === "gameover"
-  ) {
-    startGame();
-  } else if (gameState === "play") {
-    const rect = canvas.getBoundingClientRect();
-    mouse.x = e.clientX - rect.left;
-    mouse.y = e.clientY - rect.top;
-    const cx = player.x + player.w / 2;
-    const cy = player.y + player.h / 2;
-    player.aim = Math.atan2(mouse.y - cy, mouse.x - cx);
-    shoot();
+  if(e.button===2){e.preventDefault();useFullHeal();return;}
+  if (e.button !== 0) return;
+  if (gameState === "title" || gameState === "gameover" || gameState === "win") startGame();
+  else if (gameState === "play") {
+    if(chargeFinalFinish())return;
+    trackAim(e);
+    usePrimaryAction();
   }
 });
 
@@ -135,9 +162,13 @@ function update(dt) {
     return;
   }
 
+  stompShake = Math.max(0, stompShake - dt);
   const prevBottom = player.y + player.h;
+  const previousX = player.x;
+  const previousY = player.y;
 
   updatePlayer(dt);
+  player.movingNow = Math.hypot(player.x - previousX, player.y - previousY) > 0.05;
 
   spawnEnemies(dt);
   updateEnemies(dt);
@@ -146,14 +177,14 @@ function update(dt) {
   collideWithEnemies(prevBottom);
 
   // 弾の判定前に、回転盾を今フレームの位置へ更新する。
+  updatePowerups(dt);
   updateShield(dt);
   updateEffects(dt);
   updateBullets(dt);
   collideWithShield();
 
-  // 踏みつけと盾を優先し、その後に索敵型の接触を判定する。
-  updateChasers(dt);
-  collideWithChasers();
+  // 時間切れのフレームでも、弾に当たってHPが0なら突破にならない。
+  finishEnduranceIfSurvived();
 
   const newState = decideState();
 
@@ -230,17 +261,6 @@ function drawHud() {
     12
   );
 
-  ctx.textAlign = "center";
-  ctx.font = "bold 12px sans-serif";
-  ctx.fillStyle = "#ff6666";
-  ctx.fillText("■  通常", 207, 345);
-  ctx.fillStyle = "#a78bfa";
-  ctx.fillText("◆  石化", 288, 345);
-  ctx.fillStyle = "#4ade80";
-  ctx.fillText("✚  HP吸収", 382, 345);
-  ctx.fillStyle = "#f472b6";
-  ctx.fillText("▰  高速反射", 485, 345);
-
   ctx.restore();
 }
 
@@ -289,7 +309,7 @@ function drawNextEnemy() {
   ctx.font = "14px sans-serif";
 
   ctx.fillText(
-    data.hint || "踏む・盾・射撃を使い分けよう",
+    data.hint || "踏む・盾・ショット・反射を使い分けよう",
     canvas.width / 2,
     215
   );
@@ -339,32 +359,52 @@ function draw() {
     );
 
     ctx.fillText(
-      "S・↓ 急降下 ／ クリック 射撃 ／ 回転盾で反射 ／ P ポーズ",
+      "S・↓ 急降下 ／ クリック・B・X：ショット ／ P：ポーズ",
       canvas.width / 2,
       255
     );
 
     ctx.fillText(
-      "耐性：通常 → 黄・踏み無効 → 青・盾無効 → 紫・弾反射",
+      "E：盾 ON / OFF ／ 初戦で踏みつけ・ショットを練習",
       canvas.width / 2,
       280
     );
-    ctx.fillText("耐性は2.5秒ごと。切り替えの直前は外枠が点滅。", canvas.width / 2, 304);
+    ctx.fillText("耐久時はボムに切替（2回） ／ 右クリックで全回復", canvas.width / 2, 304);
 
     ctx.restore();
 
-    drawAim();
     return;
   }
 
+  ctx.save();
+  const finale=finalCinematicClock();
+  if (gameState==="play" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if(finale>=0)ctx.translate(Math.sin(finale*83)*6,Math.cos(finale*101)*5);
+    else if(stompShake>0){
+      const fade=stompShake/STOMP_SHAKE_TIME;
+      ctx.translate(Math.sin(stompShake*117)*3.5*fade,Math.cos(stompShake*143)*2.5*fade);
+    }
+    if(finale>=0||stompShake>0)drawStage();
+  }
+  drawFinalHazards();
+  drawPowerups();
   drawEnemies();
-  drawChasers();
   drawPlayer();
-  drawCannon();
   drawBullets();
   drawShield();
+  drawEnduranceHitbox();
   drawEffects();
+  drawRecoveryLesson();
+  drawFinalGather();
+  ctx.restore();
+  drawFinalCounterBanner();
+  drawFinalWarning();
+  if (gameState === "play" && !inBombPhase() && !findFinalBoss()?.move.startsWith("finish") && findFinalBoss()?.move!=="warning") drawAim();
   drawHud();
+  drawEnduranceHud();
+  drawFinalHud();
+  drawTutorialHud();
+  drawPowerHud();
 
   // 次の敵を予告
   if (gameState === "play") {
@@ -377,13 +417,15 @@ function draw() {
     drawMessage("PAUSE", "P でつづける");
   }
 
+  drawFinalFinish();
+
   // ゲームオーバー
   if (gameState === "gameover") {
     drawOverlay();
 
     drawMessage(
       "GAME OVER",
-      "撃破数：" + score + "体"
+      "突破ラウンド：" + score
     );
 
     ctx.save();
@@ -401,7 +443,6 @@ function draw() {
     ctx.restore();
   }
 
-  drawAim();
 }
 
 // ゲームループ
@@ -416,6 +457,9 @@ function loop(now) {
   last = now;
 
   update(dt);
+  syncGameAudio();
+  updateArenaGuide();
+  syncDifficulty();
   draw();
 
   requestAnimationFrame(loop);

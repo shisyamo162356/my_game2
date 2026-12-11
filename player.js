@@ -25,8 +25,7 @@ const player = {
   frameTimer: 0,
   facing: 1,
   hp: MAX_HP,
-  hitTimer: 0,
-  aim: 0
+  hitTimer: 0
 };
 
 // プレイヤーの初期化
@@ -44,7 +43,6 @@ function resetPlayer() {
   player.hp = MAX_HP;
   resetPetrify(player);
   player.hitTimer = 0;
-  player.aim = 0;
 }
 
 // 状態ごとの色
@@ -145,6 +143,7 @@ function updatePlayer(dt) {
     player.vx -= MOVE_SPEED;
   }
 
+  if (controlsAreReversed()) player.vx *= -1;
   player.x += player.vx * dt;
 
   player.x = Math.max(
@@ -198,15 +197,11 @@ function updatePlayer(dt) {
 
   tickPetrify(player, dt);
 
-  // 照準の向き：プレイヤーの中心から見たマウスの角度（９-６）
-  const pcx = player.x + player.w / 2;
-  const pcy = player.y + player.h / 2;
-  player.aim = Math.atan2(mouse.y - pcy, mouse.x - pcx); // y の差が先
 }
 
 // 被弾判定・無敵時間を接触、ファイアバー、弾で共用する。
 function damagePlayer(damage) {
-  if (player.hp <= 0 || player.hitTimer > 0 || damage <= 0) return 0;
+  if (player.hp <= 0 || player.hitTimer > 0 || isBombActive() || damage <= 0) return 0;
   const lost = Math.min(player.hp, damage);
   player.hp -= lost;
   player.hitTimer = HIT_TIME;
@@ -257,22 +252,4 @@ function drawPlayer() {
 
   drawPetrifyLabel(player, player.y >= 16 ? player.y - 7 : player.y + player.h + 15);
 
-  // 照準の向きを度に直して表示（９-６）
-  ctx.save();
-  ctx.fillStyle = "#e8eeff";
-  ctx.font = "14px monospace";
-  ctx.textAlign = "left";
-  ctx.fillText("aim = " + Math.round(player.aim * 180 / Math.PI), 10, 80);
-  ctx.restore();
-}
-
-// 砲身を描く：照準の向きに回して描く（９-６）
-// ★ main.js の draw から呼ばれる
-function drawCannon() {
-  ctx.save();
-  ctx.translate(player.x + player.w / 2, player.y + player.h / 2);
-  ctx.rotate(player.aim);
-  ctx.fillStyle = "#ffd166";
-  ctx.fillRect(0, -3, 28, 6);
-  ctx.restore();
 }

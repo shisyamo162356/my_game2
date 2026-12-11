@@ -21,7 +21,8 @@ function isPetrified(actor) {
 }
 
 function applyPetrify(actor) {
-  if (actor.hp <= 0 || actor.hitTimer > 0 || isPetrified(actor) ||
+  if (actor.hp <= 0 || actor.hitTimer > 0 ||
+      (actor === player && isBombActive()) || isPetrified(actor) ||
       actor.petrifyImmunity > 0) return false;
   actor.petrifyTimer = PETRIFY_TIME;
   // 石化時は上向きの勢いだけ止め、空中に浮かせない。

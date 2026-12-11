@@ -2,36 +2,52 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>踏破 - STOMP RUSH -</title>
-    <style>
-        body {
-            background: #101830;
-            color: #e8eeff;
-            font-family: sans-serif;
-        }
-
-        canvas {
-            background: #0b1020;
-            display: block;
-        }
-    </style>
+    <link rel="stylesheet" href="arena.css">
 </head>
 <body>
-    <h1>踏破 - STOMP RUSH -</h1>
-
-    <canvas id="stage" width="640" height="360"></canvas>
+    <main>
+      <header><div><small>ARCADE / DUEL</small><h1>踏破 <span>STOMP RUSH</span></h1></div><button id="audioToggle" type="button" aria-pressed="true">♪ 音 ON</button></header>
+      <div class="difficulty" id="difficulty"><b>難易度</b><button type="button" data-level="easy">イージー · 10回</button><button type="button" data-level="normal" aria-pressed="true">ノーマル · 5回</button><button type="button" data-level="hard">ハード · 2回</button></div>
+      <div class="arena">
+        <section aria-label="ゲーム">
+          <canvas id="stage" width="640" height="360" aria-label="踏破の対戦画面"></canvas>
+          <div class="status"><strong id="primaryAction">◎ ショット</strong><span id="primaryBinding">クリック / B / X</span><strong id="bombCharges">ボム残数 2 / 2</strong><strong id="shieldStatus">E：盾 ON</strong><strong id="healStock">右クリック回復 5 / 5</strong></div>
+        </section>
+        <aside aria-label="弾幕とレーザー攻略">
+          <h2>弾幕・レーザー</h2>
+          <dl>
+            <div id="guideAim" class="pink"><span class="icon" aria-hidden="true">◎</span><div><dt>自機狙い</dt><dd>発射時の自分の位置が狙われる。撃たれてから横へずれる。</dd></div></div>
+            <div id="guideGap" class="cyan"><span class="icon" aria-hidden="true">⋔</span><div><dt>自機外し</dt><dd>発射時の自分の位置に隙間ができる。慌てて横へ飛び込まない。</dd></div></div>
+            <div id="guideStop" class="orange"><span class="icon" aria-hidden="true">Ⅱ</span><div><dt>橙レーザー</dt><dd>通過するとき、その場で止まる。</dd></div></div>
+            <div id="guideMove" class="cyan"><span class="icon" aria-hidden="true">»</span><div><dt>水色レーザー</dt><dd>通過するとき、横移動やジャンプで動き続ける。</dd></div></div>
+          </dl>
+          <p>本体は扇状、左右からは円状。自機狙いと自機外しを交互に入れ替える。残り10秒は密度が上がる。</p>
+        </aside>
+      </div>
+      <section class="secondary" aria-label="通常の敵弾">
+        <span class="red">■ 通常弾：1ダメージ</span><span class="violet">◆ 石化弾：1.2秒行動停止</span>
+        <span class="green">✚ 吸収弾：当てた側が回復</span><span class="pink">▰ 高速反射弾：壁で跳ね返る</span>
+      </section>
+    </main>
 
     <script src="tools.js"></script>
     <script src="stage.js"></script>
     <script src="combatStatus.js"></script>
     <script src="player.js"></script>
+    <script src="endurance.js"></script>
+    <script src="finalBoss.js"></script>
+    <script src="powerups.js"></script>
     <script src="enemy.js"></script>
     <script src="bullet.js"></script>
     <script src="shooter.js"></script>
     <script src="bosses.js"></script>
     <script src="effects.js"></script>
-    <script src="chaser.js"></script>
     <script src="mouse.js"></script>
+    <script src="gameAudio.js"></script>
+    <script src="guide.js"></script>
+    <script src="difficulty.js"></script>
     <script src="main.js"></script>
 </body>
 </html>

@@ -1,8 +1,7 @@
 // 弾：生成、共通の移動と当たり判定、所有権の切り替え、描画。
-const BULLET_SPEED = 500;
+const BULLET_SPEED = 205;
 const BULLET_MAX_DISTANCE = 300;
 const BULLET_SIZE = 8;
-const SHOOT_TIME = 0.25;
 const ENEMY_REFLECT_SPEED = 650;
 const BOUNCE_LIFE = 3;
 const REFLECT_COOLDOWN = 0.15;
@@ -15,8 +14,24 @@ const BULLET_STYLES = {
   drain: { color: "#4ade80", damage: 1 }
 };
 
+const SHOT_SPEED = 500;
+const SHOT_INTERVAL = 0.25;
 let bullets = [];
-let shootTimer = 0;
+let shotCooldown = 0;
+
+function firePlayerShot() {
+  const move=findFinalBoss()?.move;
+  if (gameState !== "play" || inBombPhase() || move==="warning" || move?.startsWith("finish") || player.hp <= 0 ||
+      isPetrified(player) || shotCooldown > 1e-9) return false;
+  const cx = player.x + player.w / 2, cy = player.y + player.h / 2;
+  const a = mouse.active && Math.hypot(mouse.x - cx, mouse.y - cy) > 1
+    ? Math.atan2(mouse.y - cy, mouse.x - cx)
+    : (player.facing < 0 ? Math.PI : 0);
+  bullets.push(createBullet(cx + Math.cos(a) * 28, cy + Math.sin(a) * 28, a, {speed: SHOT_SPEED}));
+  shotCooldown = SHOT_INTERVAL;
+  playSfx("shot");
+  return true;
+}
 
 function createBullet(cx, cy, angle, options = {}) {
   const { owner = "player", ownerId = PLAYER_ID, type = "normal", speed = BULLET_SPEED } = options;
@@ -26,33 +41,22 @@ function createBullet(cx, cy, angle, options = {}) {
     vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
     alive: true, owner, ownerId, type, wasHostile: owner === "enemy", damage: BULLET_STYLES[type].damage,
     travelDistance: 0, lifeTimer: Infinity, isBouncing: false,
+    danmaku: options.danmaku ?? null,
     returnedByShield: false,
+    splitUsed: false, bouncesLeft: Infinity,
     reflectCooldown: 0, lastShield: 0, lastEnemy: 0, lastEnemyId: null
   };
 }
 
 function resetBullets() {
   bullets = [];
-  shootTimer = 0;
+  shotCooldown = 0;
 }
 
 function clearRoundBullets() {
   // 反射や衝突でループ中でも、残りの弾が同じフレームで当たらない。
   for (const bullet of bullets) bullet.alive = false;
   bullets = [];
-}
-
-function shoot() {
-  if (gameState !== "play" || player.hp <= 0 || isPetrified(player) ||
-      shootTimer > 0 || !enemies.some((enemy) => enemy.alive)) return;
-
-  const cx = player.x + player.w / 2;
-  const cy = player.y + player.h / 2;
-  const angle = player.aim;
-  const cannonLength = 28;
-  bullets.push(createBullet(cx + Math.cos(angle) * cannonLength,
-    cy + Math.sin(angle) * cannonLength, angle));
-  shootTimer = SHOOT_TIME;
 }
 
 function moveBulletOutside(b, target, dx, dy) {
@@ -80,17 +84,28 @@ function reflectFromEnemy(b, enemy) {
   b.lastEnemyId = enemy.id;
   b.reflectCooldown = REFLECT_COOLDOWN;
   createReflectEffect(b.x + b.w / 2, b.y + b.h / 2, false);
+  playSfx("enemyReflect");
   moveBulletOutside(b, enemy, dx, dy);
 }
 
-function reflectFromShield(b) {
-  const nx = Math.cos(shield.angle);
-  const ny = Math.sin(shield.angle);
+function reflectFromShield(b, orb = shield) {
+  const nx = Math.cos(orb.angle);
+  const ny = Math.sin(orb.angle);
   const speed = Math.hypot(b.vx, b.vy);
   const dot = (b.vx * nx + b.vy * ny) / speed;
   // 盾表面で反射。真横や裏から当たる場合は外へ押し出す。
-  const dx = dot < -0.15 ? b.vx / speed - 2 * dot * nx : nx;
-  const dy = dot < -0.15 ? b.vy / speed - 2 * dot * ny : ny;
+  let dx = dot < -0.15 ? b.vx / speed - 2 * dot * nx : nx;
+  let dy = dot < -0.15 ? b.vy / speed - 2 * dot * ny : ny;
+  const mirror = enemies.find(e => e.alive && e.type === "mirrorBoss");
+  // 反鏡戦での技術課題は「まず盾に当てる」。跳ね返す角度はボス側へ補助。
+  if (mirror && b.ownerId === mirror.id) {
+    const x = mirror.x + mirror.w / 2 - (orb.x + orb.w / 2);
+    const y = mirror.y + mirror.h / 2 - (orb.y + orb.h / 2);
+    const d = Math.hypot(x,y) || 1;
+    dx = x / d;
+    dy = y / d;
+    if (!Math.hypot(dx,dy)) {dx = nx; dy = ny;}
+  }
   b.owner = "player";
   b.ownerId = PLAYER_ID;
   b.returnedByShield = true;
@@ -100,7 +115,20 @@ function reflectFromShield(b) {
   b.lastShield = REFLECT_COOLDOWN;
   b.reflectCooldown = REFLECT_COOLDOWN;
   createReflectEffect(b.x + b.w / 2, b.y + b.h / 2, true);
-  moveBulletOutside(b, shield, dx, dy);
+  playSfx("reflect");
+  moveBulletOutside(b, orb, dx, dy);
+  if (power.splitTimer > 0 && !b.splitUsed) {
+    b.splitUsed = true;
+    const angle = Math.atan2(dy, dx);
+    // 元の直進弾も残す。左右の子弾は短寿命＋壁バウンド3回で、一度しか分裂しない。
+    for (const offset of [-SPLIT_SPREAD, SPLIT_SPREAD]) {
+      const a = angle + offset;
+      const child = { ...b, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+        isBouncing: true, lifeTimer: SPLIT_BULLET_LIFE, bouncesLeft: SPLIT_BOUNCES };
+      moveBulletOutside(child, orb, Math.cos(a), Math.sin(a));
+      bullets.push(child);
+    }
+  }
 }
 
 function healBulletOwner(b, lostHp) {
@@ -119,11 +147,18 @@ function healBulletOwner(b, lostHp) {
 // trueなら反射。以後の判定は次のフレームに回して二重判定を防ぐ。
 function collideBullet(b) {
   if (b.owner === "enemy") {
-    if (b.lastShield <= 0 && player.hp > 0 && aabb(b, shield)) {
-      reflectFromShield(b);
-      return true;
+    if (isBombActive() && activeShields.some(orb => aabb(b, orb.sweep || orb))) {
+      b.alive = false;
+      return false;
     }
-    if (player.hp <= 0 || !aabb(b, player)) return false;
+    if (b.lastShield <= 0 && player.hp > 0 && !isBombActive()) {
+      const orb = activeShields.find(orb => aabb(b, orb));
+      if (orb) {
+        reflectFromShield(b, orb);
+        return true;
+      }
+    }
+    if (player.hp <= 0 || !aabb(b, b.danmaku ? endurancePlayerHitbox() : player)) return false;
     b.alive = false;
     if (b.type === "petrify") applyPetrify(player);
     else healBulletOwner(b, damagePlayer(b.damage));
@@ -133,6 +168,16 @@ function collideBullet(b) {
   for (const enemy of enemies) {
     if (!enemy.alive || !aabb(b, enemy) ||
         (b.lastEnemy > 0 && b.lastEnemyId === enemy.id)) continue;
+    if (enemy.type==="finalBoss"){
+      if(finalIsSurvival(enemy)||enemy.move.startsWith("finish"))continue;
+      b.alive=false;
+      if(finalAcceptHit(enemy,b.returnedByShield?"reflected":"bullet",b))healBulletOwner(b,1);
+      break;
+    }
+    if (enemy.type === "enduranceBoss") {
+      b.alive = false;
+      break;
+    }
     if (resistanceOf(enemy).blocks === "bullet") {
       reflectFromEnemy(b, enemy);
       return true;
@@ -158,6 +203,12 @@ function collideBullet(b) {
 function bounceAtWalls(b) {
   const maxX = canvas.width - b.w;
   const maxY = floor.y - b.h;
+  const horizontal = b.x < 0 && b.vx < 0 || b.x > maxX && b.vx > 0;
+  const vertical = b.y < 0 && b.vy < 0 || b.y > maxY && b.vy > 0;
+  if ((horizontal || vertical) && Number.isFinite(b.bouncesLeft)) {
+    if (b.bouncesLeft <= 0) { b.alive = false; return; }
+    b.bouncesLeft--;
+  }
   if (b.x < 0 && b.vx < 0) { b.x = -b.x; b.vx *= -1; }
   else if (b.x > maxX && b.vx > 0) { b.x = 2 * maxX - b.x; b.vx *= -1; }
   if (b.y < 0 && b.vy < 0) { b.y = -b.y; b.vy *= -1; }
@@ -167,10 +218,8 @@ function bounceAtWalls(b) {
 }
 
 function updateBullets(dt) {
-  shootTimer = Math.max(0, shootTimer - dt);
-  if (shootTimer < 1e-9) shootTimer = 0;
-
-  for (const b of bullets) {
+  shotCooldown = Math.max(0, shotCooldown - dt);
+  for (const b of [...bullets]) {
     if (!b.alive) continue;
     const speed = Math.hypot(b.vx, b.vy);
     if (speed === 0) continue;
@@ -229,7 +278,9 @@ function drawBullets() {
       ctx.stroke();
     }
     ctx.fillStyle = color;
-    if (b.type === "petrify") {
+    if (b.danmaku) {
+      drawDanmakuBullet(b, x, y);
+    } else if (b.type === "petrify") {
       ctx.beginPath();
       ctx.moveTo(x, y - 6);
       ctx.lineTo(x + 4, y);
@@ -250,6 +301,5 @@ function drawBullets() {
   ctx.fillStyle = "#e8eeff";
   ctx.font = "12px monospace";
   ctx.textAlign = "left";
-  ctx.fillText("弾 = " + bullets.length, 10, 68);
   ctx.restore();
 }

@@ -17,6 +17,14 @@ let nextEnemyId = 1;
 // 敵の種類
 const ENEMY_TYPES = [
   {
+    type: "sequenceBoss",
+    name: "稽古の門番",
+    color: "#fbbf24",
+    size: 53,
+    speed: 0,
+    hint: "攻略：盾 → 踏み → ショット"
+  },
+  {
     type: "normal",
     name: "通常型",
     color: "#ff6666",
@@ -67,11 +75,6 @@ const ENEMY_TYPES = [
     size: 40
   },
   {
-    type: "sightChaser",
-    name: "索敵型",
-    color: "#c084fc"
-  },
-  {
     type: "mirrorBoss",
     name: "反鏡の番人",
     color: "#2dd4bf",
@@ -80,12 +83,12 @@ const ENEMY_TYPES = [
     hint: "攻略：敵の弾を盾で返して当てる"
   },
   {
-    type: "sequenceBoss",
-    name: "三段の門番",
-    color: "#fbbf24",
-    size: 53,
-    speed: 105,
-    hint: "攻略：盾 → 踏み → 射撃"
+    type: "enduranceBoss",
+    name: "月華の弾幕守",
+    color: "#a78bfa",
+    size: 50,
+    speed: 0,
+    hint: "攻略：" + ENDURANCE_TIME + "秒間、弾幕をかわす"
   }
 ];
 
@@ -97,9 +100,6 @@ function getEnemyType() {
 // 敵を作る
 function createEnemy() {
   const data = getEnemyType();
-  if (data.type === "sightChaser") {
-    return initEnemyCombat(createChaser(560, 200));
-  }
 
   // 連戦を1周するごとに強化
   const cycle = Math.floor(
@@ -141,6 +141,8 @@ function initEnemyCombat(enemy) {
   enemy.resistanceIndex = 0;
   enemy.resistanceTimer = 0;
   resetPetrify(enemy);
+  if (enemy.type === "enduranceBoss") initEnduranceBoss(enemy);
+  if (enemy.type === "sequenceBoss") enemy.x = canvas.width / 2 - enemy.w / 2;
   if (enemy.type === "shooter" || enemy.type === "mirrorBoss") enemy.shotTimer = nextShooterInterval();
   return enemy;
 }
@@ -166,13 +168,14 @@ function spawnEnemies(dt) {
   if (spawnTimer >= nextSpawn) {
     const enemy = createEnemy();
     enemies.push(enemy);
-    if (enemy.type === "sightChaser") chasers.push(enemy);
     spawnTimer = 0;
   }
 }
 
 // 敵にダメージを与える共通関数
 function damageEnemy(enemy, damage, attackType) {
+  if (enemy.recoveryLesson) return 0;
+  if (enemy.alive && enemy.type==="finalBoss" && damage>0) return finalAcceptHit(enemy,attackType);
   if (!enemy.alive || enemy.hitTimer > 0 || damage <= 0 ||
       !canDamageEnemy(enemy, attackType)) return 0;
 
@@ -180,17 +183,27 @@ function damageEnemy(enemy, damage, attackType) {
   enemy.hp -= lost;
   enemy.hitTimer = ENEMY_HIT_TIME;
 
-  // HPが0になったら撃破
-  if (enemy.hp <= 0) {
-    enemy.alive = false;
-
-    score++;
-    round++;
-    spawnTimer = 0;
+  if (enemy.hp <= 0 && enemy.type==="sequenceBoss") {
+    enemy.hp=1;
+    enemy.recoveryLesson="barrage";
+    enemy.lessonClock=0;
     clearRoundBullets();
-  }
-
+  } else if (enemy.hp <= 0) finishEnemy(enemy);
   return lost;
+}
+
+function finishEnemy(enemy) {
+  if (!enemy.alive) return;
+  enemy.alive = false;
+  score++;
+  clearRoundBullets();
+  if (enemy.type === "finalBoss") {
+    power.items = [];
+    gameState = "win";
+    return;
+  }
+  round++;
+  spawnTimer = 0;
 }
 
 // 敵を動かす
@@ -200,6 +213,16 @@ function updateEnemies(dt) {
       continue;
     }
 
+    if(enemy.recoveryLesson){updateRecoveryLesson(enemy,dt);continue;}
+    if (enemy.type === "enduranceBoss") {
+      updateEnduranceBoss(enemy, dt);
+      continue;
+    }
+    if (enemy.type === "finalBoss") {
+      enemy.hitTimer = Math.max(0, enemy.hitTimer - dt);
+      updateFinalBoss(enemy, dt);
+      continue;
+    }
     if (!isGimmickBoss(enemy)) updateResistance(enemy, dt);
     const frozen = isPetrified(enemy);
     tickPetrify(enemy, dt);
@@ -220,9 +243,6 @@ function updateEnemies(dt) {
       updateBoss(enemy, dt);
       continue;
     }
-
-    // 索敵型の移動は updateChasers() で行う。
-    if (enemy.type === "sightChaser") continue;
 
     // 停止型
     if (enemy.type === "stopGo") {
@@ -301,9 +321,8 @@ function damagePlayerFromEnemy(enemy) {
 // プレイヤーと敵の当たり判定
 function collideWithEnemies(prevBottom) {
   for (const enemy of enemies) {
-    if (!enemy.alive) {
-      continue;
-    }
+    if (!enemy.alive || enemy.recoveryLesson || enemy.type === "enduranceBoss" ||
+        (enemy.type==="finalBoss" && !finalDuelIsOpen(enemy))) continue;
 
     // 上から踏んだ場合
     if (
@@ -311,7 +330,11 @@ function collideWithEnemies(prevBottom) {
       prevBottom <= enemy.y &&
       player.vy > 0
     ) {
+      const beforeSwap=enemy.swapSerial;
       damageEnemy(enemy, STOMP_DAMAGE, "stomp");
+      if(enemy.swapSerial!==beforeSwap)continue;
+      triggerStompShake();
+      playSfx("stomp");
 
       // プレイヤーを跳ね返す
       player.y = enemy.y - player.h;
@@ -326,8 +349,7 @@ function collideWithEnemies(prevBottom) {
 
     // 横や下から接触した場合
     } else if (
-      enemy.type !== "sightChaser" &&
-      aabb(player, enemy)
+      enemy.type !== "sequenceBoss" && enemy.type !== "finalBoss" && aabb(player, enemy)
     ) {
       damagePlayerFromEnemy(enemy);
     }
@@ -376,7 +398,26 @@ function drawEnemyHp(enemy) {
 // 敵を描く
 function drawEnemies() {
   for (const enemy of enemies) {
-    if (!enemy.alive || enemy.type === "sightChaser") {
+    if (!enemy.alive) continue;
+    if (enemy.type === "enduranceBoss") {
+      drawEnduranceBoss(enemy);
+      continue;
+    }
+    if (enemy.type === "finalBoss") {
+      if(enemy.move==="cataclysm")drawEnduranceBoss({...enemy,surviveTime:Math.max(0,enemy.moveDuration-enemy.attackClock)});
+      else if(!finalIsSurvival(enemy)){
+        if(enemy.move==="finishCharge" || enemy.move==="finishBurst"){
+          ctx.save();ctx.globalAlpha=.58;
+          drawFinalForm({...enemy,h:25,y:floor.y-25});ctx.restore();
+        }else{
+          for(const after of enemy.acroTrail){
+            ctx.save();ctx.globalAlpha=after.life*.92;
+            drawFinalForm({...enemy,x:after.x,y:after.y,tilt:after.tilt,move:"trail",hitTimer:0});
+            ctx.restore();
+          }
+          drawFinalForm(enemy);
+        }
+      }
       continue;
     }
 

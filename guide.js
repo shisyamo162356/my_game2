@@ -1,0 +1,32 @@
+const actionLabel = document.getElementById("primaryAction");
+const bindingLabel = document.getElementById("primaryBinding");
+const shieldStatus=document.getElementById("shieldStatus");
+const chargesLabel = document.getElementById("bombCharges");
+const aimCard = document.getElementById("guideAim");
+const gapCard = document.getElementById("guideGap");
+const stopCard = document.getElementById("guideStop");
+const moveCard = document.getElementById("guideMove");
+let guideStamp = "";
+function updateArenaGuide() {
+  const boss = enduranceBoss();
+  const final = findFinalBoss();
+  const laser = final ? finalWave(final) : null;
+  const warning=final?.move==="warning";
+  const rings=finalHasDanmaku(final);
+  const finishing = final?.move==="finishCharge" || final?.move==="finishBurst";
+  const bombMode = inBombPhase();
+  const stolen=(final?.stolenTime??0)>0;
+  const stamp = [bombMode,power.bombsLeft,boss?.bodyAimed,laser?.moveToLive,finishing,shieldEnabled,stolen,warning,rings].join("|");
+  if (stamp === guideStamp) return;
+  guideStamp = stamp;
+  actionLabel.textContent = warning ? "⚠ 耐久に備える" : finishing ? "✷ 左クリック連打" : bombMode ? "✷ ボム" : "◎ ショット";
+  shieldStatus.textContent=stolen ? "E：盾 奪取中" : "E：盾 "+(shieldEnabled?"ON":"OFF");
+  shieldStatus.classList.toggle("shield-off",stolen||!shieldEnabled);
+  bindingLabel.textContent = warning ? "攻撃は予告後" : finishing ? "左クリックのみ" : "クリック / B / X";
+  actionLabel.classList.toggle("bomb-mode", bombMode);
+  chargesLabel.textContent = "ボム残数 " + power.bombsLeft + " / " + SHIELD_BOMB_CHARGES;
+  aimCard.classList.toggle("active-guide", !!boss || rings);
+  gapCard.classList.toggle("active-guide", !!boss || rings);
+  stopCard.classList.toggle("active-guide", !!laser && !laser.moveToLive);
+  moveCard.classList.toggle("active-guide", !!laser && laser.moveToLive);
+}

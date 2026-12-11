@@ -32,6 +32,7 @@ function updateShooter(enemy, dt) {
   enemy.shotTimer -= dt;
   if (enemy.shotTimer > 1e-9) return;
   enemy.shotTimer = nextShooterInterval();
+  playSfx("wave");
   const aim = shooterAim(enemy);
   const count = SHOOTER_BURST_MIN + Math.floor(Math.random() * (SHOOTER_BURST_MAX - SHOOTER_BURST_MIN + 1));
   for (let i = 0; i < count; i++) {
